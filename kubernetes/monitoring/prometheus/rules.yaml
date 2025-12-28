@@ -1,0 +1,108 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-rules
+  namespace: gas-sensor-mlops
+data:
+  alerts.yaml: |
+    groups:
+      - name: ml-model-alerts
+        rules:
+          # High prediction latency
+          - alert: HighPredictionLatency
+            expr: histogram_quantile(0.99, rate(prediction_latency_seconds_bucket[5m])) > 0.5
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "High prediction latency detected"
+              description: "99th percentile latency is {{ $value | printf \"%.2f\" }}s"
+
+          # Model not loaded
+          - alert: ModelNotLoaded
+            expr: up{job="inference-service"} == 1 and absent(model_version_info)
+            for: 2m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Model not loaded in inference service"
+              description: "Inference service is running but no model is loaded"
+
+          # High drift score
+          - alert: HighDriftScore
+            expr: data_drift_score > 0.7
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: "High data drift detected"
+              description: "Drift score is {{ $value | printf \"%.2f\" }} - consider retraining"
+
+          # Medium drift score
+          - alert: MediumDriftScore
+            expr: data_drift_score > 0.5 and data_drift_score <= 0.7
+            for: 30m
+            labels:
+              severity: info
+            annotations:
+              summary: "Medium data drift detected"
+              description: "Drift score is {{ $value | printf \"%.2f\" }} - schedule retraining"
+
+          # Inference service down
+          - alert: InferenceServiceDown
+            expr: up{job="inference-service"} == 0
+            for: 1m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Inference service is down"
+              description: "No inference service pods are responding"
+
+          # High error rate
+          - alert: HighErrorRate
+            expr: rate(http_requests_total{status=~"5.."}[5m]) / rate(http_requests_total[5m]) > 0.05
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "High error rate in inference service"
+              description: "Error rate is {{ $value | printf \"%.2f\" }}%"
+
+          # Cluster imbalance
+          - alert: ClusterImbalance
+            expr: max(cluster_distribution) / sum(cluster_distribution) > 0.9
+            for: 15m
+            labels:
+              severity: info
+            annotations:
+              summary: "Cluster distribution highly imbalanced"
+              description: "One cluster has {{ $value | printf \"%.0f\" }}% of predictions"
+
+      - name: infrastructure-alerts
+        rules:
+          # PostgreSQL down
+          - alert: PostgreSQLDown
+            expr: up{job="postgres"} == 0
+            for: 1m
+            labels:
+              severity: critical
+            annotations:
+              summary: "PostgreSQL is down"
+
+          # MinIO down
+          - alert: MinIODown
+            expr: up{job="minio"} == 0
+            for: 1m
+            labels:
+              severity: critical
+            annotations:
+              summary: "MinIO is down"
+
+          # MLflow down
+          - alert: MLflowDown
+            expr: up{job="mlflow"} == 0
+            for: 2m
+            labels:
+              severity: critical
+            annotations:
+              summary: "MLflow server is down"

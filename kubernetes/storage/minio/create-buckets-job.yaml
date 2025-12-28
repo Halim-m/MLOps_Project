@@ -1,0 +1,48 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-create-buckets
+  namespace: gas-sensor-mlops
+  labels:
+    app: minio
+    component: setup
+spec:
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: mc
+          image: minio/mc:RELEASE.2024-01-16T16-06-34Z
+          env:
+            - name: MINIO_ROOT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: minio-secret
+                  key: root-user
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: minio-secret
+                  key: root-password
+          command:
+            - /bin/sh
+            - -c
+            - |
+              echo "Waiting for MinIO to be ready..."
+              until mc alias set myminio http://minio:9000 $MINIO_ROOT_USER $MINIO_ROOT_PASSWORD; do
+                echo "MinIO not ready yet, waiting..."
+                sleep 5
+              done
+
+              echo "Creating buckets..."
+              mc mb --ignore-existing myminio/mlflow-artifacts
+              mc mb --ignore-existing myminio/raw-data
+              mc mb --ignore-existing myminio/processed-data
+              mc mb --ignore-existing myminio/models
+
+              echo "Setting bucket policies..."
+              mc anonymous set download myminio/mlflow-artifacts
+
+              echo "Buckets created successfully!"
+              mc ls myminio

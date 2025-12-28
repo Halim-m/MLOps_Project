@@ -1,0 +1,309 @@
+// Main CI/CD Pipeline for Gas Sensor MLOps
+// Handles both inference service deployment and model training
+
+pipeline {
+    agent {
+        kubernetes {
+            yaml '''
+apiVersion: v1
+kind: Pod
+spec:
+  containers:
+  - name: python
+    image: python:3.11-slim
+    command: ['cat']
+    tty: true
+  - name: docker
+    image: docker:24-dind
+    securityContext:
+      privileged: true
+    volumeMounts:
+    - name: docker-socket
+      mountPath: /var/run/docker.sock
+  - name: kubectl
+    image: bitnami/kubectl:latest
+    command: ['cat']
+    tty: true
+  volumes:
+  - name: docker-socket
+    hostPath:
+      path: /var/run/docker.sock
+'''
+        }
+    }
+
+    environment {
+        DOCKER_REGISTRY = 'localhost:5000'  // Local registry for Kind
+        NAMESPACE = 'gas-sensor-mlops'
+        INFERENCE_IMAGE = 'gas-sensor-inference'
+        TRAINING_IMAGE = 'gas-sensor-trainer'
+    }
+
+    parameters {
+        choice(
+            name: 'ACTION',
+            choices: ['deploy-inference', 'train-model', 'full-pipeline'],
+            description: 'Select pipeline action'
+        )
+        booleanParam(
+            name: 'RUN_TESTS',
+            defaultValue: true,
+            description: 'Run unit tests'
+        )
+        booleanParam(
+            name: 'PROMOTE_MODEL',
+            defaultValue: false,
+            description: 'Promote challenger to champion after training'
+        )
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+                script {
+                    env.GIT_COMMIT_SHORT = sh(
+                        script: 'git rev-parse --short HEAD',
+                        returnStdout: true
+                    ).trim()
+                    env.IMAGE_TAG = "${BUILD_NUMBER}-${env.GIT_COMMIT_SHORT}"
+                }
+            }
+        }
+
+        stage('Install Dependencies') {
+            steps {
+                container('python') {
+                    sh '''
+                        pip install --upgrade pip
+                        pip install -r requirements/dev.txt
+                    '''
+                }
+            }
+        }
+
+        stage('Lint') {
+            when {
+                expression { params.RUN_TESTS }
+            }
+            steps {
+                container('python') {
+                    sh '''
+                        ruff check src/ --exit-zero
+                        mypy src/ --ignore-missing-imports || true
+                    '''
+                }
+            }
+        }
+
+        stage('Unit Tests') {
+            when {
+                expression { params.RUN_TESTS }
+            }
+            steps {
+                container('python') {
+                    sh '''
+                        pytest tests/unit/ -v --cov=src --cov-report=xml || true
+                    '''
+                }
+            }
+            post {
+                always {
+                    junit allowEmptyResults: true, testResults: '**/test-results.xml'
+                }
+            }
+        }
+
+        stage('Build Inference Image') {
+            when {
+                expression { params.ACTION in ['deploy-inference', 'full-pipeline'] }
+            }
+            steps {
+                container('docker') {
+                    sh """
+                        docker build \
+                            -t ${INFERENCE_IMAGE}:${IMAGE_TAG} \
+                            -t ${INFERENCE_IMAGE}:latest \
+                            -f docker/inference/Dockerfile .
+                    """
+                }
+            }
+        }
+
+        stage('Build Training Image') {
+            when {
+                expression { params.ACTION in ['train-model', 'full-pipeline'] }
+            }
+            steps {
+                container('docker') {
+                    sh """
+                        docker build \
+                            -t ${TRAINING_IMAGE}:${IMAGE_TAG} \
+                            -t ${TRAINING_IMAGE}:latest \
+                            -f docker/training/Dockerfile .
+                    """
+                }
+            }
+        }
+
+        stage('Deploy Inference') {
+            when {
+                expression { params.ACTION in ['deploy-inference', 'full-pipeline'] }
+            }
+            steps {
+                container('kubectl') {
+                    sh """
+                        # Update image in deployment
+                        kubectl set image deployment/inference-service \
+                            inference=${INFERENCE_IMAGE}:${IMAGE_TAG} \
+                            -n ${NAMESPACE} || \
+                        kubectl apply -k kubernetes/inference/ -n ${NAMESPACE}
+
+                        # Wait for rollout
+                        kubectl rollout status deployment/inference-service \
+                            -n ${NAMESPACE} \
+                            --timeout=300s
+                    """
+                }
+            }
+        }
+
+        stage('Run Training') {
+            when {
+                expression { params.ACTION in ['train-model', 'full-pipeline'] }
+            }
+            steps {
+                container('kubectl') {
+                    sh """
+                        # Create training job
+                        cat <<EOF | kubectl apply -f -
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: training-job-${BUILD_NUMBER}
+  namespace: ${NAMESPACE}
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: trainer
+        image: ${TRAINING_IMAGE}:${IMAGE_TAG}
+        args:
+        - --algorithms
+        - kmeans,dbscan
+        - --register
+        envFrom:
+        - configMapRef:
+            name: app-config
+        env:
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: minio-secret
+              key: root-user
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: minio-secret
+              key: root-password
+EOF
+
+                        # Wait for job completion
+                        kubectl wait --for=condition=complete \
+                            job/training-job-${BUILD_NUMBER} \
+                            -n ${NAMESPACE} \
+                            --timeout=3600s
+
+                        # Get job logs
+                        kubectl logs job/training-job-${BUILD_NUMBER} -n ${NAMESPACE}
+                    """
+                }
+            }
+        }
+
+        stage('Promote Model') {
+            when {
+                expression { params.PROMOTE_MODEL && params.ACTION in ['train-model', 'full-pipeline'] }
+            }
+            input {
+                message "Promote challenger to champion?"
+                ok "Promote"
+            }
+            steps {
+                container('python') {
+                    sh '''
+                        python -c "
+from src.models.model_registry import ModelRegistryManager
+manager = ModelRegistryManager()
+manager.promote_to_champion()
+print('Model promoted to champion!')
+"
+                    '''
+                }
+            }
+        }
+
+        stage('Reload Inference Model') {
+            when {
+                expression { params.PROMOTE_MODEL && params.ACTION in ['train-model', 'full-pipeline'] }
+            }
+            steps {
+                container('kubectl') {
+                    sh """
+                        # Get inference service pod
+                        POD=\$(kubectl get pod -l app=inference-service -n ${NAMESPACE} -o jsonpath='{.items[0].metadata.name}')
+
+                        # Trigger model reload via API
+                        kubectl exec \$POD -n ${NAMESPACE} -- \
+                            curl -X POST http://localhost:8000/reload || true
+                    """
+                }
+            }
+        }
+
+        stage('Health Check') {
+            when {
+                expression { params.ACTION in ['deploy-inference', 'full-pipeline'] }
+            }
+            steps {
+                container('kubectl') {
+                    sh """
+                        # Wait for service to be ready
+                        for i in \$(seq 1 30); do
+                            POD=\$(kubectl get pod -l app=inference-service -n ${NAMESPACE} -o jsonpath='{.items[0].metadata.name}')
+                            if kubectl exec \$POD -n ${NAMESPACE} -- curl -s http://localhost:8000/health/ready | grep -q "ready"; then
+                                echo "Service is ready!"
+                                exit 0
+                            fi
+                            echo "Waiting for service... (\$i/30)"
+                            sleep 5
+                        done
+                        echo "Health check failed!"
+                        exit 1
+                    """
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "Pipeline completed successfully!"
+        }
+        failure {
+            echo "Pipeline failed!"
+            container('kubectl') {
+                sh """
+                    # Rollback on failure
+                    kubectl rollout undo deployment/inference-service -n ${NAMESPACE} || true
+                """
+            }
+        }
+        always {
+            cleanWs()
+        }
+    }
+}

@@ -1,0 +1,22 @@
+# Core dependencies
+numpy>=2.0.0,<3.0.0
+pandas>=2.2.0,<3.0.0
+scipy>=1.14.0,<2.0.0
+
+# ML/Clustering
+scikit-learn>=1.6.0,<2.0.0
+
+# MLflow
+mlflow>=2.19.0,<3.0.0
+boto3>=1.35.0,<2.0.0
+
+# Configuration
+pydantic>=2.10.0,<3.0.0
+pydantic-settings>=2.6.0,<3.0.0
+python-dotenv>=1.0.0,<2.0.0
+
+# Storage
+minio>=7.2.0,<8.0.0
+
+# Logging
+structlog>=24.4.0,<25.0.0

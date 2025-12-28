@@ -1,0 +1,32 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: gas-sensor-mlops
+data:
+  # MLflow Configuration
+  MLFLOW_TRACKING_URI: "http://mlflow-server:5000"
+  MLFLOW_S3_ENDPOINT_URL: "http://minio:9000"
+
+  # MinIO Configuration
+  MINIO_ENDPOINT: "minio:9000"
+  MINIO_BUCKET_RAW: "raw-data"
+  MINIO_BUCKET_PROCESSED: "processed-data"
+  MINIO_BUCKET_ARTIFACTS: "mlflow-artifacts"
+  MINIO_BUCKET_MODELS: "models"
+
+  # Model Configuration
+  MODEL_NAME: "gas-sensor-clustering"
+  MODEL_ALIAS: "champion"
+
+  # Windowing Configuration
+  WINDOW_SIZE: "500"
+  SLIDE_SIZE: "100"
+
+  # Inference Configuration
+  INFERENCE_HOST: "0.0.0.0"
+  INFERENCE_PORT: "8000"
+
+  # Drift Detection Configuration
+  DRIFT_THRESHOLD_HIGH: "0.7"
+  DRIFT_THRESHOLD_MEDIUM: "0.5"

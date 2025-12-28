@@ -1,0 +1,14 @@
+# Include base requirements
+-r base.txt
+
+# AutoML
+flaml>=2.3.0,<3.0.0
+
+# Hyperparameter tuning
+optuna>=4.1.0,<5.0.0
+
+# Experiment tracking extras
+mlflow[extras]>=2.19.0,<3.0.0
+
+# Data download
+requests>=2.32.0,<3.0.0

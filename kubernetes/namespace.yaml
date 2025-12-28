@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gas-sensor-mlops
+  labels:
+    app.kubernetes.io/name: gas-sensor-mlops
+    app.kubernetes.io/part-of: mlops-pipeline
+    monitoring: enabled

@@ -1,0 +1,23 @@
+# Include base requirements
+-r base.txt
+
+# API Framework
+fastapi>=0.115.0,<1.0.0
+uvicorn[standard]>=0.32.0,<1.0.0
+
+# Prometheus metrics
+prometheus-client>=0.21.0,<1.0.0
+prometheus-fastapi-instrumentator>=7.0.0,<8.0.0
+
+# Request validation
+httpx>=0.28.0,<1.0.0
+
+# Health checks
+starlette>=0.41.0,<1.0.0
+
+# Drift detection (scipy is in base.txt)
+# AutoML for retraining
+flaml>=2.3.0,<3.0.0
+
+# Data download (for retraining)
+requests>=2.32.0,<3.0.0
